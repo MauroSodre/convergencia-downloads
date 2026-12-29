@@ -1,8 +1,11 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018" Version="1.0.132.1" Uri="https://raw.githubusercontent.com/MauroSodre/convergencia-downloads/msix-preview/CTG.appinstaller">
-  <MainPackage Name="CTG.Arena.Test" Publisher="CN=CTG MSIX Test" Version="1.0.132.1" ProcessorArchitecture="x64" Uri="https://github.com/MauroSodre/convergencia-downloads/releases/download/msix-test-132/CTG-1.0.132.1.msix" />
+<?xml version="1.0" encoding="utf-8"?>
+<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2018"
+  Version="1.0.133.0" Uri="https://raw.githubusercontent.com/MauroSodre/convergencia-downloads/msix-preview/CTG.appinstaller">
+  <MainPackage Name="CTG.Arena.Test" Publisher="CN=CTG MSIX Test"
+    Version="1.0.133.0" ProcessorArchitecture="x64"
+    Uri="https://github.com/MauroSodre/convergencia-downloads/releases/download/msix-1.0.133/CTG-1.0.133.0.msix"/>
   <UpdateSettings>
-    <OnLaunch HoursBetweenUpdateChecks="0" ShowPrompt="false" UpdateBlocksActivation="false" />
-    <AutomaticBackgroundTask />
+    <OnLaunch HoursBetweenUpdateChecks="0" ShowPrompt="false" UpdateBlocksActivation="false"/>
+    <AutomaticBackgroundTask/>
   </UpdateSettings>
 </AppInstaller>
