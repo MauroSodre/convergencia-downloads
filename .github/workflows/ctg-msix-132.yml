@@ -5,19 +5,42 @@ on:
 permissions: {}
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    runs-on: windows-2025
+    timeout-minutes: 12
     steps:
-      - name: Windows capabilities
+      - name: Verify Windows protection and test MSIX
         shell: powershell
         run: |
-          $ErrorActionPreference='Continue'
-          $s=Get-MpComputerStatus
-          $app=Get-AppxPackage Microsoft.DesktopAppInstaller
-          Write-Host "CTG_ENV os=$([Environment]::OSVersion.Version) defender=$($s.AntivirusEnabled) realTime=$($s.RealTimeProtectionEnabled) appInstaller=$($app.Version) session=$((Get-Process -Id $PID).SessionId) interactive=$([Environment]::UserInteractive)"
-          Get-Service WinDefend,AppXSvc | Format-Table Name,Status
-          exit 0
+          $ErrorActionPreference='Stop'
+          function Confirm-Protection {
+            $s=Get-MpComputerStatus
+            Write-Host "CTG_DEFENDER enabled=$($s.AntivirusEnabled) realtime=$($s.RealTimeProtectionEnabled) definitions=$($s.AntivirusSignatureVersion)"
+            if(!$s.AntivirusEnabled -or !$s.RealTimeProtectionEnabled){throw 'Defender not active'}
+          }
+          Set-MpPreference -DisableRealtimeMonitoring $false
+          Start-Sleep 8
+          Confirm-Protection
+          $base='https://github.com/MauroSodre/convergencia-downloads/releases/download/msix-test-132'
+          foreach($name in 'CTG-Test.cer','CTG-inicial.appinstaller','CTG.appinstaller'){
+            Invoke-WebRequest -UseBasicParsing "$base/$name" -OutFile $name
+          }
+          if((Get-FileHash CTG-Test.cer).Hash -ne '6D465C4C60953D75E7D8E62231CE7F886508D04D417F8DD833166CC76F9FF5B1'){throw 'Certificate mismatch'}
+          Import-Certificate -FilePath (Resolve-Path CTG-Test.cer) -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          Add-AppxPackage -AppInstallerFile -Path (Resolve-Path CTG-inicial.appinstaller)
+          $p=Get-AppxPackage CTG.Arena.Test
+          Write-Host "CTG_INSTALLED $($p.Version) $($p.Status)"
+          Confirm-Protection
+          for($i=0;$i -lt 3;$i++){
+            $log="$pwd\game$i.log"
+            Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!CTG" -ArgumentList "-screen-fullscreen 0 -screen-width 1024 -screen-height 720 -logFile `"$log`""
+            Start-Sleep 22
+            $g=Get-Process Convergencia
+            $p=Get-AppxPackage CTG.Arena.Test
+            Write-Host "CTG_GAME $($p.Version) responding=$($g.Responding) title=$($g.MainWindowTitle)"
+            if(!$g.Responding -or !$g.MainWindowTitle){throw 'No game window'}
+            if(!$g.CloseMainWindow() -or !$g.WaitForExit(15000)){throw 'Close failed'}
+            if($p.Version -eq '1.0.132.1'){break}
+            Start-Sleep 8
+          }
+          Confirm-Protection
+          if($p.Version -ne '1.0.132.1'){throw 'Update not activated'}
