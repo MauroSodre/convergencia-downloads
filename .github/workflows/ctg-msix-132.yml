@@ -48,11 +48,18 @@ jobs:
               if(($f.RawContent -match '1.0.132.1') -or ($f.Content -is [byte[]] -and [Text.Encoding]::UTF8.GetString($f.Content).Contains('1.0.132.1'))){break}
             } catch {}
           }
-          for($i=0;$i -lt 5;$i++){
+          for($i=0;$i -lt 4;$i++){
             $log="$pwd\game$i.log"
             Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!CTG" -ArgumentList "-screen-fullscreen 0 -screen-width 1024 -screen-height 720 -logFile `"$log`""
-            Start-Sleep 22
-            $g=Get-Process Convergencia
+            for($t=0;$t -lt 24;$t++){
+              Start-Sleep 5
+              $g=Get-Process Convergencia -ErrorAction SilentlyContinue
+              if($g -and $g.MainWindowTitle){break}
+              if($t%4 -eq 0){Write-Host "CTG_WAIT $t $((Get-AppxPackage CTG.Arena.Test).Version)"}
+            }
+            if(!$g){Write-Host "CTG_RETRY";continue}
+            Start-Sleep 15
+            $g.Refresh()
             $p=Get-AppxPackage CTG.Arena.Test
             Write-Host "CTG_GAME $($p.Version) responding=$($g.Responding) title=$($g.MainWindowTitle)"
             if(!$g.Responding -or !$g.MainWindowTitle){throw 'No game window'}
@@ -61,15 +68,16 @@ jobs:
             Start-Sleep 18
           }
           Confirm-Protection
-          if($p.Version -ne '1.0.132.1'){throw 'Update not activated'}
+          if(!$g -or $p.Version -ne '1.0.132.1'){throw 'Update not activated'}
       - name: App Installer diagnostics
         if: always()
         shell: powershell
         run: |
           $ErrorActionPreference='Continue'
           $p=Get-AppxPackage CTG.Arena.Test
+          Write-Host "CTG_FINAL $($p.Version)"
           $mgr=New-Object Windows.Management.Deployment.PackageManager
           $info=$mgr.FindPackageForUser("",$p.PackageFullName).GetAppInstallerInfo()
           Write-Host "CTG_FEED $($info.Uri.AbsoluteUri.Split('?')[0])"
-          Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-AppXDeploymentServer/Operational';StartTime=(Get-Date).AddMinutes(-8)} -MaxEvents 400 | Where-Object {$_.Message -match 'CTG\.Arena|CTG-qa|CTG-1\.0' -and ($_.Level -le 3 -or $_.Message -match '1\.0\.132\.1')} | Select-Object -First 10 | ForEach-Object {Write-Host "CTG_EVENT $($_.Id) $(($_.Message -replace 'https://\S+','URL').Substring(0,[Math]::Min(190,($_.Message -replace 'https://\S+','URL').Length)))"}
+          Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-AppXDeploymentServer/Operational';StartTime=(Get-Date).AddMinutes(-12)} -MaxEvents 1500 | Where-Object {$_.Message -match 'CTG\.Arena|CTG-qa|CTG-1\.0' -and ($_.Level -le 3 -or $_.Message -match '1\.0\.132\.1')} | Select-Object -First 10 | ForEach-Object {Write-Host "CTG_EVENT $($_.Id) $(($_.Message -replace 'https://\S+','URL').Substring(0,[Math]::Min(190,($_.Message -replace 'https://\S+','URL').Length)))"}
           exit 0
