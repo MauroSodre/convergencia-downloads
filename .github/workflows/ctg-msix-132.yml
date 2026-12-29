@@ -1,0 +1,23 @@
+name: CTG MSIX validation
+on:
+  push:
+    branches: [qa-msix-132-ctg]
+permissions: {}
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Windows capabilities
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Continue'
+          $s=Get-MpComputerStatus
+          $app=Get-AppxPackage Microsoft.DesktopAppInstaller
+          Write-Host "CTG_ENV os=$([Environment]::OSVersion.Version) defender=$($s.AntivirusEnabled) realTime=$($s.RealTimeProtectionEnabled) appInstaller=$($app.Version) session=$((Get-Process -Id $PID).SessionId) interactive=$([Environment]::UserInteractive)"
+          Get-Service WinDefend,AppXSvc | Format-Table Name,Status
+          exit 0
