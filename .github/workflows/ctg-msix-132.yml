@@ -6,75 +6,101 @@ permissions: {}
 jobs:
   check:
     runs-on: windows-2025
-    timeout-minutes: 19
+    timeout-minutes: 12
     steps:
-      - name: Install baseline with Defender
+      - name: Verify Windows protection and test MSIX
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
+          function Confirm-Protection {
+            $s=Get-MpComputerStatus
+            Write-Host "CTG_DEFENDER enabled=$($s.AntivirusEnabled) realtime=$($s.RealTimeProtectionEnabled) definitions=$($s.AntivirusSignatureVersion)"
+            if(!$s.AntivirusEnabled -or !$s.RealTimeProtectionEnabled){throw 'Defender not active'}
+          }
           Set-MpPreference -DisableRealtimeMonitoring $false
-          Start-Sleep 10
-          $s=Get-MpComputerStatus
-          if(!$s.RealTimeProtectionEnabled -or !$s.AntivirusEnabled){throw 'Defender inactive'}
-          Write-Host "CTG_DEFENDER $($s.AntivirusSignatureVersion) real-time ON"
-          $base='https://github.com/MauroSodre/convergencia-downloads/releases/download/msix-test-132'
-          Invoke-WebRequest -UseBasicParsing "$base/CTG-Test.cer" -OutFile CTG-Test.cer
+          Start-Sleep 8
+          Confirm-Protection
+          $base='https://github.com/MauroSodre/convergencia-downloads/releases/download/msix-1.0.133'
+          foreach($name in 'CTG-Test.cer','CTG.appinstaller'){
+            Invoke-WebRequest -UseBasicParsing "$base/$name" -OutFile $name
+          }
           if((Get-FileHash CTG-Test.cer).Hash -ne '6D465C4C60953D75E7D8E62231CE7F886508D04D417F8DD833166CC76F9FF5B1'){throw 'Certificate mismatch'}
           Import-Certificate -FilePath (Resolve-Path CTG-Test.cer) -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-          $url='https://raw.githubusercontent.com/MauroSodre/convergencia-downloads/msix-preview/CTG.appinstaller'
-          Invoke-WebRequest -UseBasicParsing $url -OutFile CTG.appinstaller
+          if((Get-FileHash CTG.appinstaller).Hash -ne '65c885bcb2240aa1899558e14ec81e6d7a286ee02d9a8f736633f4f2df0e5375'){throw 'Descriptor mismatch'}
           Add-AppxPackage -AppInstallerFile -Path (Resolve-Path CTG.appinstaller)
           $p=Get-AppxPackage CTG.Arena.Test
-          Write-Host "CTG_BASE $($p.Version) $($p.Status)"
-          if($p.Version -ne '1.0.132.1'){throw 'Wrong baseline'}
-      - name: Wait for preview channel
+          if($p.Version -ne '1.0.133.0' -or $p.Status -ne 'Ok'){throw 'Wrong installed version'}
+          Write-Host "CTG_INSTALLED $($p.Version) $($p.Status)"
+          Confirm-Protection
+      - name: Multiplayer from installed runtime
         shell: powershell
+        env:
+          INVITE: ${{ secrets.CTG_MSIX_GUEST_133_QA }}
         run: |
-          $url='https://raw.githubusercontent.com/MauroSodre/convergencia-downloads/msix-preview/CTG.appinstaller'
-          for($i=0;$i -lt 65;$i++){
-            Start-Sleep 9
-            try {
-              Invoke-WebRequest -UseBasicParsing $url -OutFile latest.xml
-              if(([xml](Get-Content latest.xml -Raw)).AppInstaller.Version -eq '1.0.133.0'){Write-Host "CTG_FEED_READY $i";exit 0}
-            } catch {}
-          }
-          throw 'Feed not updated'
-      - name: Automatic activation only
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          $p=Get-AppxPackage CTG.Arena.Test
-          $mgr=New-Object Windows.Management.Deployment.PackageManager
-          $info=$mgr.FindPackageForUser("",$p.PackageFullName).GetAppInstallerInfo()
-          Write-Host "CTG_FEED $($info.Uri.AbsoluteUri.Split('?')[0])"
-          for($i=0;$i -lt 4;$i++){
-            if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Protection lost'}
-            $log="$pwd\ctg$i.log"
-            Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!CTG" -ArgumentList "-screen-fullscreen 0 -screen-width 1024 -screen-height 720 -logFile `"$log`""
-            for($t=0;$t -lt 15;$t++){
-              Start-Sleep 4
-              $g=Get-Process Convergencia -ErrorAction SilentlyContinue
-              if($g -and $g.MainWindowTitle){break}
+          $env:GAME=(Get-AppxPackage CTG.Arena.Test).InstallLocation
+          if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender'}
+          @'
+          import os,json,subprocess as sp,time,hashlib
+          from pathlib import Path
+          import sys
+          folder=Path(__file__).parent
+          sys.stdout=sys.stderr=open(folder/'status.txt','w',buffering=1)
+          game=Path((folder/'game.txt').read_text().strip())/'Convergencia_Data'/'Training'
+          host=False
+          def act(cmd=None):
+           if cmd is not None:
+            c.stdin.write((json.dumps(cmd) if isinstance(cmd,dict) else cmd)+'\n')
+            c.stdin.flush()
+           line=c.stdout.readline()
+           if not line:raise RuntimeError('Client exited')
+           s=json.loads(line)
+           if s.get('error'):raise RuntimeError('Client reported an error: '+s['error'][:38] if host else 'Guest error')
+           return s
+          c=sp.Popen([str(game/'node.exe'),'src/net/remote.mjs'],cwd=game,stdin=-1,stdout=-1,stderr=sp.DEVNULL,text=True,encoding='utf8')
+          try:
+           assert act()['login']
+           if not host:
+            s=act(dict(name='GuestMSIX',link=(folder/'invite.txt').read_text().strip()))
+            assert s['names']==['HostMSIX','GuestMSIX']
+            print('CTG_GUEST_JOINED',flush=True)
+            s=act('ready 0 0')
+           end=time.time()+(630 if host else 400)
+           seen=set()
+           while time.time()<end:
+            cmd='tick 0 0'
+            if s.get('lobby'):
+             if host and s['names']==['HostMSIX','GuestMSIX'] and s['canStart']: cmd='start 0 0'
+            else:
+             e=s['epoch']
+             if e not in seen:
+              seen.add(e)
+              assert len(s['players'])==8
+              data=[s['names'],s['round'],e,[(p['life'],p['level']) for p in s['players']]]
+              print('CTG_SYNC',e,hashlib.sha256(json.dumps(data).encode()).hexdigest()[:20],flush=True)
+              if s['phase']=='prep':cmd='confirm 0 0'
+             if s['phase']=='pick' and s['choices']:cmd='choose 0 0'
+             if s['round']>=5:
+              print('CTG_PASS',flush=True)
+              if host:time.sleep(8)
+              break
+            time.sleep(.7)
+            s=act(cmd)
+           else:raise TimeoutError()
+          finally:
+           c.stdin.close()
+           c.wait(timeout=18)
+          '@ | Set-Content guest.py -Encoding UTF8
+          $env:GAME | Set-Content game.txt -Encoding ASCII
+          $env:INVITE | Set-Content invite.txt -Encoding ASCII
+          Invoke-CommandInDesktopPackage -PackageFamilyName CTG.Arena.Test_r2fna4gswcsag -AppId CTG -Command (Get-Command python.exe).Source -Args ('"'+(Resolve-Path guest.py).Path+'"') -PreventBreakaway
+          for($j=0;$j -lt 212;$j++){
+            if($j%10 -eq 0 -and !(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender inactive'}
+            Start-Sleep 2
+            if(Test-Path status.txt){
+              $text=Get-Content status.txt -Raw
+              if($text -match 'CTG_PASS|Traceback'){break}
             }
-            if(!$g){Write-Host 'CTG_NO_WINDOW';continue}
-            Start-Sleep 18
-            $p=Get-AppxPackage CTG.Arena.Test
-            $g.Refresh()
-            Write-Host "CTG_GAME $($p.Version) $($g.Responding) $($g.MainWindowTitle) $($g.Path)"
-            $ok=$g.Responding -and $g.MainWindowTitle -and $g.Path.StartsWith($p.InstallLocation) -and $p.Version -eq '1.0.133.0' -and $p.Status -eq 'Ok'
-            if(!$g.CloseMainWindow() -or !$g.WaitForExit(15000)){throw 'Close failed'}
-            if($ok -and (Get-MpComputerStatus).RealTimeProtectionEnabled){Write-Host 'CTG_PASS Defender ON';exit 0}
-            Start-Sleep 14
           }
-          throw 'No confirmed updated game'
-      - name: Windows events
-        if: always()
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Continue'
-          $p=Get-AppxPackage CTG.Arena.Test
-          Write-Host "CTG_FINAL $($p.Version)"
-          foreach($log in 'Microsoft-Windows-AppXDeploymentServer/Operational','Microsoft-Windows-AppModel-Runtime/Admin','Microsoft-Windows-AppxPackaging/Operational','Application'){
-            Get-WinEvent -LogName $log -MaxEvents 2000 -ErrorAction SilentlyContinue | Where-Object {$_.Message -match 'CTG|Convergencia|appinstaller' -and ($_.Level -le 3 -or $_.Message -match '1\.0\.133')} | Select-Object -First 6 | ForEach-Object {$msg=$_.Message -replace 'https://\S+','URL' -replace '\s+',' '; Write-Host "CTG_EVENT $($_.Id) $($msg.Substring(0,[Math]::Min(275,$msg.Length)))"}
-          }
-          exit 0
+          Get-Content status.txt | Where-Object {$_ -match '^CTG_|^\w+Error:'}
+          if($text -notmatch 'CTG_PASS' -or !(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'QA failed'}
+          Write-Host 'CTG_DEFENDER OK after multiplayer'
