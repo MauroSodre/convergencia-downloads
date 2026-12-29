@@ -77,8 +77,10 @@ jobs:
               assert len(s['players'])==8
               data=[s['names'],s['round'],e,[(p['life'],p['level']) for p in s['players']]]
               print('CTG_SYNC',e,hashlib.sha256(json.dumps(data).encode()).hexdigest()[:20],flush=True)
-              if s['phase']=='prep':cmd='confirm 0 0'
+              if s['phase']=='prep' and not s.get('offersDivine'):cmd='confirm 0 0'
+              if s['phase']=='prep' and s.get('offersDivine'):cmd='bless 0 0'
              if s['phase']=='pick' and s['choices']:cmd='choose 0 0'
+             if s['phase']=='prep' and s.get('offersDivine'):cmd='bless 0 0'
              if s['round']>=5:
               print('CTG_PASS',flush=True)
               if host:time.sleep(8)
