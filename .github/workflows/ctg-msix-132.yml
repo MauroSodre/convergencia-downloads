@@ -20,22 +20,23 @@ jobs:
           Set-MpPreference -DisableRealtimeMonitoring $false
           Start-Sleep 8
           Confirm-Protection
-          $base='https://github.com/MauroSodre/convergencia-downloads/releases/download/msix-1.0.133'
+          $base='https://github.com/MauroSodre/convergencia-downloads/releases/download/msix-1.0.140'
           foreach($name in 'CTG-Test.cer','CTG.appinstaller'){
             Invoke-WebRequest -UseBasicParsing "$base/$name" -OutFile $name
           }
           if((Get-FileHash CTG-Test.cer).Hash -ne '6D465C4C60953D75E7D8E62231CE7F886508D04D417F8DD833166CC76F9FF5B1'){throw 'Certificate mismatch'}
           Import-Certificate -FilePath (Resolve-Path CTG-Test.cer) -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
-          if((Get-FileHash CTG.appinstaller).Hash -ne '65c885bcb2240aa1899558e14ec81e6d7a286ee02d9a8f736633f4f2df0e5375'){throw 'Descriptor mismatch'}
-          Add-AppxPackage -AppInstallerFile -Path (Resolve-Path CTG.appinstaller)
+          curl.exe -fsSL --retry 2 "$base/CTG-1.0.140.0.msix" -o CTG.msix
+          if((Get-FileHash CTG.msix).Hash -ne '8B8E7944B164BFB10D3FDAE2688DD6A1DE3B585D0598EF97FE288B5F9C0903B1'){throw 'Digest mismatch'}
+          Add-AppxPackage -Path (Resolve-Path CTG.msix)
           $p=Get-AppxPackage CTG.Arena.Test
-          if($p.Version -ne '1.0.133.0' -or $p.Status -ne 'Ok'){throw 'Wrong installed version'}
+          if($p.Version -ne '1.0.140.0' -or $p.Status -ne 'Ok'){throw 'Wrong installed version'}
           Write-Host "CTG_INSTALLED $($p.Version) $($p.Status)"
           Confirm-Protection
       - name: Multiplayer from installed runtime
         shell: powershell
         env:
-          INVITE: ${{ secrets.CTG_MSIX_GUEST_133_QA }}
+          INVITE: ${{ secrets.CTG_MSIX_GUEST_140_QA }}
         run: |
           $env:GAME=(Get-AppxPackage CTG.Arena.Test).InstallLocation
           if(!(Get-MpComputerStatus).RealTimeProtectionEnabled){throw 'Defender'}
@@ -77,6 +78,20 @@ jobs:
               assert len(s['players'])==8
               data=[s['names'],s['round'],e,[(p['life'],p['level']) for p in s['players']]]
               print('CTG_SYNC',e,hashlib.sha256(json.dumps(data).encode()).hexdigest()[:20],flush=True)
+              if s['phase']=='prep' and 1<=s['round']<=4:
+               own=13+s['round'] if host else 18-s['round']
+               peer=31-own
+               s=act(f'arena {own} 0')
+               assert s['myArena']==own, 'own'
+               s=act('watch 1 0' if host else 'watch 0 0')
+               for i in range(25):
+                if s.get('visiting') and s.get('venue')==peer:break
+                time.sleep(.35)
+                s=act('tick 0 0')
+               else:raise AssertionError('peer arena')
+               s=act('watch 0 0' if host else 'watch 1 0')
+               assert not s.get('visiting') and s['myArena']==own
+               print('CTG_ARENA',own,peer,flush=True)
               if s['phase']=='prep' and not s.get('offersDivine'):cmd='confirm 0 0'
               if s['phase']=='prep' and s.get('offersDivine'):cmd='bless 0 0'
              if s['phase']=='pick' and s['choices']:cmd='choose 0 0'
